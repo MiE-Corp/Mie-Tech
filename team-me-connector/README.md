@@ -172,3 +172,10 @@ npm run build && PUBLIC_BASE_URL=http://localhost:8080 OWNER_PASSPHRASE_HASH=...
 `npm test` type-checks, then runs the OAuth, MCP and API tests.
 
 [COMMAND-CENTER-HANDOFF.md](COMMAND-CENTER-HANDOFF.md) describes the REST API for whoever updates the Command Center.
+### Private ChatGPT / Dot test (optional)
+
+Leave `CHATGPT_READ_ONLY_REDIRECT_URI` unset to keep today's behavior. To enable a private test, a ChatGPT workspace administrator should start a private custom MCP connection using the HTTPS `/mcp` endpoint and OAuth, then copy the **exact** ChatGPT callback shown for that connection. Set that one URL in `CHATGPT_READ_ONLY_REDIRECT_URI`. Do not put it in `ALLOWED_REDIRECT_URIS`, change Claude's configured callback list, or share the Command Center API key.
+
+The separate callback is bound to `team-me:read`. The consent page describes read access; the MCP server registers only read tools for this grant, and refresh preserves the grant. It is not a write API key. Do not publish the app workspace-wide for a private test.
+
+Validate in staging first (test data, separate storage and secrets): check OAuth consent and renewal, list workspaces, verify the tool list contains no create/update/submit/request-approval operations, and verify the existing Claude OAuth flow retains its previous capabilities. Confirm the app is actually exposed to the intended Dot before claiming setup is complete. For rollback, remove the dedicated callback setting; tokens for that callback are then refused. Do not rotate shared secrets or change production traffic as part of a private test.
