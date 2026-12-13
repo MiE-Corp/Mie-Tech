@@ -102,7 +102,7 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
             throw new InvalidClientMetadataError(`redirect_uri ${uri} is not allowed on this server.`);
           }
         }
-        if (client.redirect_uris.includes(this.config.chatGptReadOnlyRedirectUri ?? '') && client.redirect_uris.length !== 1) {
+        if (client.redirect_uris.some((uri) => this.config.chatGptReadOnlyRedirectUris.includes(uri)) && client.redirect_uris.length !== 1) {
           throw new InvalidClientMetadataError('The ChatGPT callback must be registered on its own.');
         }
         // Keys and software statements are never used here, and can be large.
@@ -121,7 +121,7 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
   }
 
   isAllowedRedirectUri(uri: string): boolean {
-    if (uri === this.config.chatGptReadOnlyRedirectUri || this.config.allowedRedirectUris.includes(uri)) return true;
+    if (this.config.chatGptReadOnlyRedirectUris.includes(uri) || this.config.allowedRedirectUris.includes(uri)) return true;
     if (!this.config.allowLoopbackRedirects) return false;
     try {
       const u = new URL(uri);
@@ -152,7 +152,7 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
     if (!this.isAllowedRedirectUri(params.redirectUri)) throw new InvalidRequestError('redirect_uri is no longer allowed.');
     // The exact registered callback sets the privilege ceiling, never a caller-supplied scope.
     // Preserve the existing grant for Claude while allowing an explicit downscope.
-    const readOnly = params.redirectUri === this.config.chatGptReadOnlyRedirectUri || params.scopes?.includes(READ_ONLY_SCOPE) === true;
+    const readOnly = this.config.chatGptReadOnlyRedirectUris.includes(params.redirectUri) || params.scopes?.includes(READ_ONLY_SCOPE) === true;
     const scopes = [readOnly ? READ_ONLY_SCOPE : SCOPE];
     this.prune();
     // Floods only push out the flooders' own sign-ins: an address at its limit
@@ -318,7 +318,7 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
     const remoteChatGpt = client.redirect_uris.some((uri) => {
       try { return new URL(uri).hostname === 'chatgpt.com'; } catch { return false; }
     });
-    if (remoteChatGpt && (client.redirect_uris.length !== 1 || client.redirect_uris[0] !== this.config.chatGptReadOnlyRedirectUri ||
+    if (remoteChatGpt && (client.redirect_uris.length !== 1 || !this.config.chatGptReadOnlyRedirectUris.includes(client.redirect_uris[0] ?? '') ||
         payload.scp.length !== 1 || payload.scp[0] !== READ_ONLY_SCOPE)) {
       throw new InvalidTokenError('This ChatGPT connection is disabled or lacks the required read-only grant.');
     }
