@@ -1,0 +1,54 @@
+#cloud-config
+# First-boot setup for the Chatwoot VM (Ubuntu 24.04). Used by create-vm.sh.
+# Installs Docker, Nginx and Certbot, clones this repository to /opt/mie-tech,
+# and sets up a reverse proxy and nightly database backups.
+# It never writes secrets: the .env file is created by hand on the VM.
+
+package_update: true
+package_upgrade: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - nginx
+  - certbot
+  - python3-certbot-nginx
+  - git
+  - unattended-upgrades
+
+write_files:
+  - path: /etc/nginx/sites-available/chatwoot.conf
+    content: |
+      # Chatwoot behind Nginx. Certbot adds the HTTPS parts to this file.
+      server {
+          listen 80;
+          server_name chat.mie.ngo;
+          client_max_body_size 40M;
+
+          location / {
+              proxy_pass http://127.0.0.1:3000;
+              proxy_http_version 1.1;
+              # Live updates in the dashboard use websockets.
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_set_header Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $scheme;
+              proxy_read_timeout 300s;
+          }
+      }
+  - path: /etc/cron.d/chatwoot-backup
+    content: |
+      # Nightly database backup at 03:15 UTC, keeping 14 days. Copy these off the VM too.
+      15 3 * * * root mkdir -p /var/backups/chatwoot && cd /opt/mie-tech/chatwoot-deployment && docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > /var/backups/chatwoot/chatwoot-$(date +\%F).sql.gz && find /var/backups/chatwoot -name '*.sql.gz' -mtime +14 -delete
+
+runcmd:
+  # 2 GB swap so upgrades and asset loads don't run out of memory on a 4 GB VM.
+  - fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  - systemctl enable --now docker
+  - usermod -aG docker azureuser
+  - git clone https://github.com/MiE-Corp/Mie-Tech.git /opt/mie-tech
+  - chown -R azureuser:azureuser /opt/mie-tech
+  - rm -f /etc/nginx/sites-enabled/default
+  - ln -sf /etc/nginx/sites-available/chatwoot.conf /etc/nginx/sites-enabled/chatwoot.conf
+  - nginx -t && systemctl reload nginx

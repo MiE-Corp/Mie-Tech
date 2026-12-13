@@ -7,6 +7,7 @@ This repository provides infrastructure files and instructions for deploying an 
 - [`chatwoot-deployment/docker-compose.yml`](chatwoot-deployment/docker-compose.yml) &mdash; docker-compose stack: the Chatwoot web app (`rails`), its background worker (`sidekiq`), PostgreSQL 16 with pgvector, and Redis.
 - [`chatwoot-deployment/.env.example`](chatwoot-deployment/.env.example) &mdash; sample environment variables to copy to `.env` before deploying.
 - [`chatwoot-deployment/check-stack.sh`](chatwoot-deployment/check-stack.sh) &mdash; preflight check for the compose file and your `.env` (missing services, unpinned images, placeholder secrets, open sign-up, exposed ports). Its tests run in CI on every pull request.
+- [`deploy/azure-vm/`](deploy/azure-vm/) &mdash; scripts to run the stack on one Azure VM: `create-vm.sh` (run in Azure Cloud Shell), `cloud-init.yaml` (first-boot setup), and `deploy.sh` (updates and restarts Chatwoot). The **Deploy Chatwoot to VM** workflow runs `deploy.sh` over SSH when started by hand.
 
 ## Prerequisites
 
@@ -58,6 +59,64 @@ Before deploying Chatwoot for mie.ngo, ensure the following prerequisites are me
    - Navigate to `https://chat.mie.ngo` (after configuring SSL) or, during testing, through an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 <server>`, then `http://localhost:3000`), since the app only listens on localhost.
    - On the first visit, create the administrator account at `/installation/onboarding`. Public sign-up is off (`ENABLE_ACCOUNT_SIGNUP=false`), so invite agents from the app.
    - Create additional agents, configure inboxes, and connect channels (website live chat widget, WhatsApp, Facebook, etc.).
+
+## Deploy on an Azure VM
+
+This is how chat.mie.ngo runs: one Ubuntu VM with Docker, in its own Azure subscription. A `Standard_B2s` VM (2 vCPUs, 4 GB RAM) with a 64 GB disk is enough to start.
+
+1. **Create the VM.** In the Azure portal, create the subscription and a resource group. Open [Azure Cloud Shell](https://shell.azure.com) (Bash) and run:
+   ```bash
+   git clone https://github.com/MiE-Corp/Mie-Tech.git
+   RESOURCE_GROUP=rg-chatwoot LOCATION=eastus Mie-Tech/deploy/azure-vm/create-vm.sh
+   ```
+   It prints the VM's public IP. First-boot setup installs Docker, Nginx and Certbot, clones this repository to `/opt/mie-tech`, and adds a nightly database backup to `/var/backups/chatwoot`.
+
+2. **Point DNS** for `chat.mie.ngo` at that IP (an `A` record).
+
+3. **Fill in the settings on the VM.** Wait a few minutes for setup to finish, then:
+   ```bash
+   ssh azureuser@<public-ip>
+   cd /opt/mie-tech/chatwoot-deployment
+   cp .env.example .env
+   nano .env            # replace every change_me value
+   ./check-stack.sh .env
+   ```
+
+4. **Start Chatwoot:**
+   ```bash
+   /opt/mie-tech/deploy/azure-vm/deploy.sh
+   ```
+
+5. **Turn on HTTPS** once DNS points at the VM:
+   ```bash
+   sudo certbot --nginx -d chat.mie.ngo
+   ```
+   Then open `https://chat.mie.ngo/installation/onboarding` to create the administrator.
+
+### Deploying updates from GitHub
+
+The **Deploy Chatwoot to VM** workflow (Actions tab, **Run workflow**) connects to the VM over SSH and runs `deploy.sh`, which pulls `main` and restarts the stack. It never runs on push. To set it up once:
+
+1. On the VM, create a key just for deploys and allow it to log in:
+   ```bash
+   ssh-keygen -t ed25519 -N "" -f ~/deploy_key -C github-deploy
+   cat ~/deploy_key.pub >> ~/.ssh/authorized_keys
+   cat ~/deploy_key          # copy this into VM_SSH_KEY, then delete the file
+   ssh-keyscan -t ed25519 localhost | sed "s/^localhost/<public-ip>/"   # copy into VM_SSH_KNOWN_HOSTS
+   rm ~/deploy_key ~/deploy_key.pub
+   ```
+2. In GitHub, go to **Settings > Environments**, create an environment named `production`, and add these secrets to it:
+
+   | Secret | Value |
+   | --- | --- |
+   | `VM_HOST` | The VM's public IP or `chat.mie.ngo` |
+   | `VM_SSH_KEY` | The private key from step 1 |
+   | `VM_SSH_KNOWN_HOSTS` | The `ssh-keyscan` line from step 1 (its host name must match `VM_HOST`) |
+   | `VM_USER` | Optional, defaults to `azureuser` |
+
+   Add yourself as a required reviewer on the environment if every deploy should wait for your approval.
+
+The nightly backups stay on the VM's disk. Copy them somewhere else as well (for example Azure Blob Storage), or turn on Azure Backup for the VM, so a lost VM doesn't take the data with it.
 
 ## Upgrading a Server That Ran the Old Stack
 
