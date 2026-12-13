@@ -59,6 +59,35 @@ Before deploying Chatwoot for mie.ngo, ensure the following prerequisites are me
    - On the first visit, create the administrator account at `/installation/onboarding`. Public sign-up is off (`ENABLE_ACCOUNT_SIGNUP=false`), so invite agents from the app.
    - Create additional agents, configure inboxes, and connect channels (website live chat widget, WhatsApp, Facebook, etc.).
 
+## Upgrading a Server That Ran the Old Stack
+
+Earlier versions of this repository ran PostgreSQL 14. The stack now runs PostgreSQL 16 with pgvector, and PostgreSQL 16 cannot open a PostgreSQL 14 data volume: the database would fail to start and Chatwoot would wait on it forever. A fresh server needs none of this. On a server that already holds data, move it with a dump and restore **before** starting the new stack:
+
+1. With the old stack still running, dump the database:
+   ```bash
+   cd Mie-Tech/chatwoot-deployment
+   docker compose exec -T postgres pg_dump -U chatwoot -d chatwoot -Fc > ~/chatwoot-pg14.dump
+   ls -lh ~/chatwoot-pg14.dump   # make sure it is not empty
+   ```
+2. Stop the old stack and set the old data volume aside, so you can roll back. Find its name with `docker volume ls` (usually `chatwoot-deployment_postgres_data`):
+   ```bash
+   docker compose down
+   docker volume create chatwoot_pg14_backup
+   docker run --rm -v chatwoot-deployment_postgres_data:/from -v chatwoot_pg14_backup:/to alpine cp -a /from/. /to/
+   docker volume rm chatwoot-deployment_postgres_data
+   ```
+3. Update the files (`git pull`), merge the new settings from `.env.example` into your `.env`, and run `./check-stack.sh .env`.
+4. Start only the database, restore the dump into it, then start everything:
+   ```bash
+   docker compose up -d --wait postgres
+   docker compose exec -T postgres pg_restore -U chatwoot -d chatwoot --no-owner --clean --if-exists < ~/chatwoot-pg14.dump
+   docker compose up -d
+   docker compose logs -f rails
+   ```
+   `rails` then applies any newer Chatwoot migrations on top of the restored data.
+
+To roll back, check out the previous commit, copy `chatwoot_pg14_backup` back into the `postgres_data` volume, and start the old stack. Delete the backup volume and dump once the new stack has run well for a while.
+
 ## SSL and Reverse Proxy (Recommended)
 
 To serve Chatwoot securely from `https://chat.mie.ngo`, configure a reverse proxy with HTTPS termination. Example using Nginx and Let's Encrypt:
@@ -106,6 +135,7 @@ Certbot will automatically renew certificates; verify renewal by running `sudo c
 
 ## Maintenance
 
+- Moving from the old PostgreSQL 14 stack? Follow [Upgrading a Server That Ran the Old Stack](#upgrading-a-server-that-ran-the-old-stack) first.
 - Chatwoot is pinned to one release with `CHATWOOT_VERSION` in `.env`. To upgrade, read the release notes, change the version, then redeploy. Migrations run when `rails` starts:
   ```bash
   docker compose pull
