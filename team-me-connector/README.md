@@ -159,7 +159,7 @@ The connector runs at `https://mcp.mie.ngo` in its own resource group `TeamMe-We
 
 7. Check `https://mcp.mie.ngo/healthz` answers `{"ok":true,...}`, then add the connector in Claude.
 
-To ship a new version, run `az acr build --registry teammecr2026 --image team-me-connector:<tag> .` from this folder, then `az containerapp update -g TeamMe-WestUS -n team-me-connector --image teammecr2026.azurecr.io/team-me-connector:<tag>`. The Chatwoot workflows ignore changes in this folder.
+To ship a new version, run `az acr build --registry teammecr2026 --image team-me-connector:<tag> .` from this folder, then `az containerapp update -g TeamMe-WestUS -n team-me-connector --image teammecr2026.azurecr.io/team-me-connector:<tag>`.
 
 ## Develop
 
