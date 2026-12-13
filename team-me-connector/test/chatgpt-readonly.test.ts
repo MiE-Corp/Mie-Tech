@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { hashPassphrase } from '../src/auth/crypto.js';
 import { CLAUDE_CALLBACK, PASSPHRASE, authorizeUrl, login, pkce, register, requestIdFrom, signIn, start, token } from './helpers.js';
 
 const callback = 'https://chatgpt.com/connector/oauth/private-test-123';
@@ -14,6 +15,28 @@ describe('optional ChatGPT connection', () => {
     const s = await start();
     try {
       assert.equal((await register(s.base, { redirect_uris: [callback] })).status, 400);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('keeps the optional ChatGPT passphrase separate from the owner passphrase', async () => {
+    const separate = 'test-only passphrase for the ChatGPT connection';
+    const s = await start({
+      CHATGPT_READ_ONLY_REDIRECT_URIS: callback,
+      CHATGPT_READ_ONLY_PASSPHRASE_HASH: await hashPassphrase(separate),
+    });
+    try {
+      const { client_id: dotId } = await (await register(s.base, { redirect_uris: [callback] })).json() as { client_id: string };
+      const dotPage = await (await fetch(authorizeUrl(s.base, dotId, pkce().challenge, { redirect_uri: callback }))).text();
+      const dotRequest = requestIdFrom(dotPage);
+      assert.equal((await login(s.base, dotRequest, PASSPHRASE)).status, 401);
+      assert.equal((await login(s.base, dotRequest, separate)).status, 302);
+      const { client_id: claudeId } = await (await register(s.base)).json() as { client_id: string };
+      const claudePage = await (await fetch(authorizeUrl(s.base, claudeId, pkce().challenge))).text();
+      const claudeRequest = requestIdFrom(claudePage);
+      assert.equal((await login(s.base, claudeRequest, separate)).status, 401);
+      assert.equal((await login(s.base, claudeRequest, PASSPHRASE)).status, 302);
     } finally {
       await s.close();
     }
