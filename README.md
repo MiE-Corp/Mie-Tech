@@ -4,8 +4,9 @@ This repository provides infrastructure files and instructions for deploying an 
 
 ## Repository Contents
 
-- [`chatwoot-deployment/docker-compose.yml`](chatwoot-deployment/docker-compose.yml) &mdash; docker-compose stack for Chatwoot, PostgreSQL, and Redis.
+- [`chatwoot-deployment/docker-compose.yml`](chatwoot-deployment/docker-compose.yml) &mdash; docker-compose stack: the Chatwoot web app (`rails`), its background worker (`sidekiq`), PostgreSQL 16 with pgvector, and Redis.
 - [`chatwoot-deployment/.env.example`](chatwoot-deployment/.env.example) &mdash; sample environment variables to copy to `.env` before deploying.
+- [`chatwoot-deployment/check-stack.sh`](chatwoot-deployment/check-stack.sh) &mdash; preflight check for the compose file and your `.env` (missing services, unpinned images, placeholder secrets, open sign-up, exposed ports). Its tests run in CI on every pull request.
 
 ## Prerequisites
 
@@ -42,18 +43,50 @@ Before deploying Chatwoot for mie.ngo, ensure the following prerequisites are me
    cp .env.example .env
    nano .env
    ```
-  /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+   Replace every `change_me` value. Generate secrets with `openssl rand -hex 32`. Then run the preflight check, which lists anything still missing or unsafe:
+   ```bash
+   ./check-stack.sh .env
+   ```
 
 4. **Launch the services**:
    ```bash
    docker compose up -d
    ```
-   The first run will create the database, seed initial data, and start the Chatwoot web application on port `3000`.
+   The `rails` service waits for PostgreSQL and Redis to be healthy, prepares the database (creating it on the first run and applying migrations after an upgrade), and serves Chatwoot on `127.0.0.1:3000`. The `sidekiq` service runs background jobs such as email, webhooks and notifications. Follow the first start with `docker compose logs -f rails`.
 
 5. **Access the admin UI**:
-   - Navigate to `https://chat.mie.ngo` (after configuring SSL) or `http://<server-ip>:3000` during testing.
-   - Log in with the `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` defined in `.env`.
+   - Navigate to `https://chat.mie.ngo` (after configuring SSL) or, during testing, through an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 <server>`, then `http://localhost:3000`), since the app only listens on localhost.
+   - On the first visit, create the administrator account at `/installation/onboarding`. Public sign-up is off (`ENABLE_ACCOUNT_SIGNUP=false`), so invite agents from the app.
    - Create additional agents, configure inboxes, and connect channels (website live chat widget, WhatsApp, Facebook, etc.).
+
+## Upgrading a Server That Ran the Old Stack
+
+Earlier versions of this repository ran PostgreSQL 14. The stack now runs PostgreSQL 16 with pgvector, and PostgreSQL 16 cannot open a PostgreSQL 14 data volume: the database would fail to start and Chatwoot would wait on it forever. A fresh server needs none of this. On a server that already holds data, move it with a dump and restore **before** starting the new stack:
+
+1. With the old stack still running, dump the database:
+   ```bash
+   cd Mie-Tech/chatwoot-deployment
+   docker compose exec -T postgres pg_dump -U chatwoot -d chatwoot -Fc > ~/chatwoot-pg14.dump
+   ls -lh ~/chatwoot-pg14.dump   # make sure it is not empty
+   ```
+2. Stop the old stack and set the old data volume aside, so you can roll back. Find its name with `docker volume ls` (usually `chatwoot-deployment_postgres_data`):
+   ```bash
+   docker compose down
+   docker volume create chatwoot_pg14_backup
+   docker run --rm -v chatwoot-deployment_postgres_data:/from -v chatwoot_pg14_backup:/to alpine cp -a /from/. /to/
+   docker volume rm chatwoot-deployment_postgres_data
+   ```
+3. Update the files (`git pull`), merge the new settings from `.env.example` into your `.env`, and run `./check-stack.sh .env`.
+4. Start only the database, restore the dump into it, then start everything:
+   ```bash
+   docker compose up -d --wait postgres
+   docker compose exec -T postgres pg_restore -U chatwoot -d chatwoot --no-owner --clean --if-exists < ~/chatwoot-pg14.dump
+   docker compose up -d
+   docker compose logs -f rails
+   ```
+   `rails` then applies any newer Chatwoot migrations on top of the restored data.
+
+To roll back, check out the previous commit, copy `chatwoot_pg14_backup` back into the `postgres_data` volume, and start the old stack. Delete the backup volume and dump once the new stack has run well for a while.
 
 ## SSL and Reverse Proxy (Recommended)
 
@@ -102,7 +135,8 @@ Certbot will automatically renew certificates; verify renewal by running `sudo c
 
 ## Maintenance
 
-- Apply Chatwoot updates by pulling the latest image and redeploying:
+- Moving from the old PostgreSQL 14 stack? Follow [Upgrading a Server That Ran the Old Stack](#upgrading-a-server-that-ran-the-old-stack) first.
+- Chatwoot is pinned to one release with `CHATWOOT_VERSION` in `.env`. To upgrade, read the release notes, change the version, then redeploy. Migrations run when `rails` starts:
   ```bash
   docker compose pull
   docker compose up -d
