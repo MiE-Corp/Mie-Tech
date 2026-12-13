@@ -209,7 +209,12 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
       return;
     }
 
-    const ok = passphrase.length > 0 && passphrase.length <= 1024 && (await verifyPassphrase(passphrase, this.config.ownerPassphraseHash));
+    const dedicatedChatGptGrant = this.config.chatGptReadOnlyRedirectUris.includes(pending.redirectUri) &&
+      pending.scopes.length === 1 && pending.scopes[0] === READ_ONLY_SCOPE;
+    const expectedHash = dedicatedChatGptGrant
+      ? this.config.chatGptReadOnlyPassphraseHash ?? this.config.ownerPassphraseHash
+      : this.config.ownerPassphraseHash;
+    const ok = passphrase.length > 0 && passphrase.length <= 1024 && (await verifyPassphrase(passphrase, expectedHash));
     if (!ok) {
       pending.attempts += 1;
       if (pending.attempts >= MAX_PASSPHRASE_ATTEMPTS) {
