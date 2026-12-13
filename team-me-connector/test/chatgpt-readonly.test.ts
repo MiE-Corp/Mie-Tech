@@ -5,6 +5,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { CLAUDE_CALLBACK, PASSPHRASE, authorizeUrl, login, pkce, register, requestIdFrom, signIn, start, token } from './helpers.js';
 
 const callback = 'https://chatgpt.com/connector/oauth/private-test-123';
+const secondCallback = 'https://chatgpt.com/connector/oauth/private-test-456';
 const readonly = 'team-me:read';
 const writes = ['create_assignment', 'request_approval', 'submit_deliverable', 'update_assignment_status'];
 
@@ -19,12 +20,19 @@ describe('optional ChatGPT connection', () => {
   });
 
   it('requires an exact dedicated callback and enforces the read-only grant through refresh and MCP', async () => {
-    const s = await start({ CHATGPT_READ_ONLY_REDIRECT_URI: callback });
+    const s = await start({ CHATGPT_READ_ONLY_REDIRECT_URIS: [callback, secondCallback].join(',') });
     const client = new Client({ name: 'private-test', version: '0.0.1' });
     const claude = new Client({ name: 'claude-test', version: '0.0.1' });
     try {
       assert.equal((await register(s.base, { redirect_uris: [callback + '-other'] })).status, 400);
       assert.equal((await register(s.base, { redirect_uris: [callback, CLAUDE_CALLBACK] })).status, 400);
+      assert.equal((await register(s.base, { redirect_uris: [callback, secondCallback] })).status, 400);
+      const otherRegistration = await register(s.base, { redirect_uris: [secondCallback] });
+      assert.ok(otherRegistration.ok, await otherRegistration.clone().text());
+      const other = await otherRegistration.json() as { client_id: string };
+      const otherPage = await fetch(authorizeUrl(s.base, other.client_id, pkce().challenge, { redirect_uri: secondCallback, scope: 'team-me' }));
+      assert.equal(otherPage.status, 200);
+      assert.match(await otherPage.text(), /can only read/);
       const res = await register(s.base, { client_name: 'Team Me Private Test', redirect_uris: [callback] });
       assert.ok(res.ok, await res.clone().text());
       const { client_id } = await res.json() as { client_id: string };
