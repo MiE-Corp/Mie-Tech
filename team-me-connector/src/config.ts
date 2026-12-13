@@ -13,6 +13,7 @@ export interface Config {
   dataFile?: string;
   allowedRedirectUris: string[];
   chatGptReadOnlyRedirectUris: string[];
+  chatGptReadOnlyPassphraseHash?: string;
   allowLoopbackRedirects: boolean;
   accessTokenTtlSeconds: number;
   refreshTokenTtlSeconds: number;
@@ -100,6 +101,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     problems.push('Use CHATGPT_READ_ONLY_REDIRECT_URIS, not ALLOWED_REDIRECT_URIS, for ChatGPT callbacks.');
   }
 
+  const chatGptReadOnlyPassphraseHash = env.CHATGPT_READ_ONLY_PASSPHRASE_HASH?.trim() || undefined;
+  if (chatGptReadOnlyPassphraseHash && !isPassphraseHash(chatGptReadOnlyPassphraseHash)) {
+    problems.push('CHATGPT_READ_ONLY_PASSPHRASE_HASH must be an scrypt passphrase hash.');
+  }
+  if (chatGptReadOnlyPassphraseHash && chatGptReadOnlyRedirectUris.length === 0) {
+    problems.push('Set an exact ChatGPT read-only callback before enabling a separate passphrase.');
+  }
+
   let config: Config | undefined;
   try {
     config = {
@@ -112,6 +121,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...(env.DATA_FILE ? { dataFile: env.DATA_FILE } : {}),
       allowedRedirectUris,
       chatGptReadOnlyRedirectUris,
+      ...(chatGptReadOnlyPassphraseHash ? { chatGptReadOnlyPassphraseHash } : {}),
       allowLoopbackRedirects: bool('ALLOW_LOOPBACK_REDIRECTS', env.ALLOW_LOOPBACK_REDIRECTS, true),
       accessTokenTtlSeconds: int('ACCESS_TOKEN_TTL_SECONDS', env.ACCESS_TOKEN_TTL_SECONDS, 3600, 60),
       refreshTokenTtlSeconds: int('REFRESH_TOKEN_TTL_DAYS', env.REFRESH_TOKEN_TTL_DAYS, 30, 1) * 86400,
