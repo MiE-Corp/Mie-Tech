@@ -28,6 +28,7 @@ export interface LoginPageOptions {
   clientName: string;
   redirectUri: string;
   error?: string;
+  readOnly?: boolean;
 }
 
 // The page Claude opens when someone adds the connector. Only the owner's
@@ -59,7 +60,7 @@ export function sendLoginPage(res: Response, opts: LoginPageOptions, status = 20
 <main>
 <p class="eyebrow">Music In Everything</p>
 <h1>Connect to Team Me</h1>
-<p>An app is asking to read and add to your Team Me workspaces, assignments, deliverables and approval queue. It can't approve anything.</p>
+<p>${opts.readOnly ? 'This app can only read your Team Me workspaces, assignments, deliverables and approval queue. It cannot make changes.' : "An app is asking to read and add to your Team Me workspaces, assignments, deliverables and approval queue. It can't approve anything."}</p>
 <dl>
 <dt>App</dt><dd>${escapeHtml(opts.clientName)}</dd>
 <dt>Returns to</dt><dd>${escapeHtml(redirectOrigin)}</dd>

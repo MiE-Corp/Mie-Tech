@@ -5,7 +5,7 @@ import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middlew
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Config } from './config.js';
 import type { Store } from './store.js';
-import { SCOPE, TeamMeOAuthProvider } from './auth/provider.js';
+import { READ_ONLY_SCOPE, SCOPE, TeamMeOAuthProvider } from './auth/provider.js';
 import { buildMcpServer, SERVER_VERSION } from './mcp/server.js';
 import { apiRouter } from './api/routes.js';
 
@@ -22,6 +22,7 @@ export function createApp(config: Config, store: Store): App {
   const provider = new TeamMeOAuthProvider(store, config);
   const mcpUrl = new URL('/mcp', config.publicBaseUrl);
   const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(mcpUrl);
+  const supportedScopes = config.chatGptReadOnlyRedirectUris.length > 0 ? [READ_ONLY_SCOPE, SCOPE] : [SCOPE];
 
   const app = express();
   app.disable('x-powered-by');
@@ -48,7 +49,7 @@ export function createApp(config: Config, store: Store): App {
       issuerUrl: config.publicBaseUrl,
       baseUrl: config.publicBaseUrl,
       resourceServerUrl: mcpUrl,
-      scopesSupported: [SCOPE],
+      scopesSupported: supportedScopes,
       resourceName: 'Team Me',
       // Claude registers once; a secret that expires would silently break the
       // connector after 30 days.
@@ -62,7 +63,7 @@ export function createApp(config: Config, store: Store): App {
     res.json({
       resource: mcpUrl.href,
       authorization_servers: [config.publicBaseUrl.href],
-      scopes_supported: [SCOPE],
+      scopes_supported: supportedScopes,
       resource_name: 'Team Me',
     });
   });
@@ -78,14 +79,18 @@ export function createApp(config: Config, store: Store): App {
 
   const bearer = requireBearerAuth({
     verifier: provider,
-    requiredScopes: [SCOPE],
     resourceMetadataUrl,
     expectedResource: mcpUrl,
   });
 
   // Streamable HTTP, stateless: every POST gets its own server and transport.
   app.post('/mcp', bearer, express.json({ limit: '4mb' }), async (req, res) => {
-    const server = buildMcpServer(store);
+    const scopes = req.auth?.scopes ?? [];
+    if (!scopes.includes(SCOPE) && !scopes.includes(READ_ONLY_SCOPE)) {
+      jsonRpcError(res, 403, 'Team Me scope required.');
+      return;
+    }
+    const server = buildMcpServer(store, scopes.includes(SCOPE) && !scopes.includes(READ_ONLY_SCOPE));
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       void transport.close();
