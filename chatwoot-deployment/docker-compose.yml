@@ -1,8 +1,9 @@
-version: "3.3"
-
 services:
   chatwoot:
     image: chatwoot/chatwoot:latest
+    # The image's default command is `irb`, so the web server must be started explicitly.
+    entrypoint: docker/entrypoints/rails.sh
+    command: ["bundle", "exec", "rails", "s", "-p", "3000", "-b", "0.0.0.0"]
     env_file:
       - .env
     depends_on:
@@ -14,8 +15,22 @@ services:
       - chatwoot_net
     restart: always
 
+  # Background jobs (email, notifications, webhooks) run in Sidekiq.
+  sidekiq:
+    image: chatwoot/chatwoot:latest
+    command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - chatwoot_net
+    restart: always
+
   postgres:
-    image: postgres:14
+    # Chatwoot's schema needs the pgvector extension, which plain postgres images lack.
+    image: pgvector/pgvector:pg14
     environment:
       POSTGRES_DB: chatwoot
       POSTGRES_USER: chatwoot
