@@ -23,6 +23,7 @@ import { randomToken, signAccessToken, tokenKey, verifyAccessTokenSignature, ver
 import { sendLoginPage, sendMessagePage } from './loginPage.js';
 
 export const SCOPE = 'team-me';
+export const READ_ONLY_SCOPE = 'team-me:read';
 
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -101,6 +102,9 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
             throw new InvalidClientMetadataError(`redirect_uri ${uri} is not allowed on this server.`);
           }
         }
+        if (client.redirect_uris.includes(this.config.chatGptReadOnlyRedirectUri ?? '') && client.redirect_uris.length !== 1) {
+          throw new InvalidClientMetadataError('The ChatGPT callback must be registered on its own.');
+        }
         // Keys and software statements are never used here, and can be large.
         // The token endpoint reads the client secret from the form body only.
         const { jwks: _jwks, software_statement: _statement, ...kept } = client;
@@ -117,7 +121,7 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
   }
 
   isAllowedRedirectUri(uri: string): boolean {
-    if (this.config.allowedRedirectUris.includes(uri)) return true;
+    if (uri === this.config.chatGptReadOnlyRedirectUri || this.config.allowedRedirectUris.includes(uri)) return true;
     if (!this.config.allowLoopbackRedirects) return false;
     try {
       const u = new URL(uri);
@@ -145,9 +149,11 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
     if (params.state !== undefined && params.state.length > MAX_STATE_LENGTH) throw new InvalidRequestError('state is too long.');
     // An S256 challenge is always 43 base64url characters.
     if (!/^[A-Za-z0-9_-]{43}$/.test(params.codeChallenge)) throw new InvalidRequestError('code_challenge must be an S256 challenge.');
-    // The one scope is always granted. Others in the request (claude.ai has
-    // sent "claudeai") are ignored rather than refused (RFC 6749 section 3.3).
-    const scopes = [SCOPE];
+    if (!this.isAllowedRedirectUri(params.redirectUri)) throw new InvalidRequestError('redirect_uri is no longer allowed.');
+    // The exact registered callback sets the privilege ceiling, never a caller-supplied scope.
+    // Preserve the existing grant for Claude while allowing an explicit downscope.
+    const readOnly = params.redirectUri === this.config.chatGptReadOnlyRedirectUri || params.scopes?.includes(READ_ONLY_SCOPE) === true;
+    const scopes = [readOnly ? READ_ONLY_SCOPE : SCOPE];
     this.prune();
     // Floods only push out the flooders' own sign-ins: an address at its limit
     // gives up its oldest, and when the queue is full the address holding the
@@ -180,7 +186,7 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
       expiresAt: this.now() + PENDING_TTL_MS,
       attempts: 0,
     });
-    sendLoginPage(res, { requestId, clientName: client.client_name || 'Unnamed app', redirectUri: params.redirectUri });
+    sendLoginPage(res, { requestId, clientName: client.client_name || 'Unnamed app', redirectUri: params.redirectUri, readOnly });
   }
 
   // POST /oauth/login, from the passphrase page.
@@ -193,7 +199,7 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
     this.prune();
     const pending = this.pending.get(requestId);
     if (!pending) {
-      sendMessagePage(res, 400, 'This sign-in has expired', 'Go back to Claude and connect Team Me again.');
+      sendMessagePage(res, 400, 'This sign-in has expired', 'Go back to the app and connect Team Me again.');
       return;
     }
 
@@ -214,7 +220,7 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
       }
       sendLoginPage(
         res,
-        { requestId, clientName: pending.clientName, redirectUri: pending.redirectUri, error: 'That passphrase is not right. Try again.' },
+        { requestId, clientName: pending.clientName, redirectUri: pending.redirectUri, readOnly: pending.scopes.includes(READ_ONLY_SCOPE), error: 'That passphrase is not right. Try again.' },
         401,
       );
       return;
@@ -307,7 +313,15 @@ export class TeamMeOAuthProvider implements OAuthServerProvider {
     await this.store.sync();
     if (payload.exp < Math.floor(this.now() / 1000)) throw new InvalidTokenError('Access token has expired.');
     if (this.store.isAccessTokenRevoked(payload.jti)) throw new InvalidTokenError('Access token was revoked.');
-    if (!this.store.getOAuthClient(payload.cid)) throw new InvalidTokenError('The app this token was issued to is no longer registered.');
+    const client = this.store.getOAuthClient(payload.cid);
+    if (!client) throw new InvalidTokenError('The app this token was issued to is no longer registered.');
+    const remoteChatGpt = client.redirect_uris.some((uri) => {
+      try { return new URL(uri).hostname === 'chatgpt.com'; } catch { return false; }
+    });
+    if (remoteChatGpt && (client.redirect_uris.length !== 1 || client.redirect_uris[0] !== this.config.chatGptReadOnlyRedirectUri ||
+        payload.scp.length !== 1 || payload.scp[0] !== READ_ONLY_SCOPE)) {
+      throw new InvalidTokenError('This ChatGPT connection is disabled or lacks the required read-only grant.');
+    }
     return { token, clientId: payload.cid, scopes: payload.scp, expiresAt: payload.exp, resource: new URL(payload.res) };
   }
 
