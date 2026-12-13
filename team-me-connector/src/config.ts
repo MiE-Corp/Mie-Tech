@@ -12,7 +12,7 @@ export interface Config {
   commandCenterOrigins: string[];
   dataFile?: string;
   allowedRedirectUris: string[];
-  chatGptReadOnlyRedirectUri?: string;
+  chatGptReadOnlyRedirectUris: string[];
   allowLoopbackRedirects: boolean;
   accessTokenTtlSeconds: number;
   refreshTokenTtlSeconds: number;
@@ -90,14 +90,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
   }
 
-  const chatGptReadOnlyRedirectUri = env.CHATGPT_READ_ONLY_REDIRECT_URI?.trim() || undefined;
-  if (chatGptReadOnlyRedirectUri && !/^https:\/\/chatgpt\.com\/(?:connector_platform_oauth_redirect|connector\/oauth\/[A-Za-z0-9_-]+)$/.test(chatGptReadOnlyRedirectUri)) {
-    problems.push('CHATGPT_READ_ONLY_REDIRECT_URI must be the exact HTTPS callback shown by ChatGPT.');
+  const chatGptReadOnlyRedirectUris = [...new Set(list(env.CHATGPT_READ_ONLY_REDIRECT_URIS, []))];
+  if (chatGptReadOnlyRedirectUris.some((uri) => !/^https:\/\/chatgpt\.com\/(?:connector_platform_oauth_redirect|connector\/oauth\/[A-Za-z0-9_-]+)$/.test(uri))) {
+    problems.push('CHATGPT_READ_ONLY_REDIRECT_URIS entries must be exact HTTPS callbacks shown by ChatGPT.');
   }
   if (allowedRedirectUris.some((uri) => {
     try { return new URL(uri).hostname === 'chatgpt.com'; } catch { return false; }
   })) {
-    problems.push('Use CHATGPT_READ_ONLY_REDIRECT_URI, not ALLOWED_REDIRECT_URIS, for ChatGPT callbacks.');
+    problems.push('Use CHATGPT_READ_ONLY_REDIRECT_URIS, not ALLOWED_REDIRECT_URIS, for ChatGPT callbacks.');
   }
 
   let config: Config | undefined;
@@ -111,7 +111,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       commandCenterOrigins: list(env.COMMAND_CENTER_ORIGINS, ['https://ai.mie.ngo']),
       ...(env.DATA_FILE ? { dataFile: env.DATA_FILE } : {}),
       allowedRedirectUris,
-      ...(chatGptReadOnlyRedirectUri ? { chatGptReadOnlyRedirectUri } : {}),
+      chatGptReadOnlyRedirectUris,
       allowLoopbackRedirects: bool('ALLOW_LOOPBACK_REDIRECTS', env.ALLOW_LOOPBACK_REDIRECTS, true),
       accessTokenTtlSeconds: int('ACCESS_TOKEN_TTL_SECONDS', env.ACCESS_TOKEN_TTL_SECONDS, 3600, 60),
       refreshTokenTtlSeconds: int('REFRESH_TOKEN_TTL_DAYS', env.REFRESH_TOKEN_TTL_DAYS, 30, 1) * 86400,
