@@ -22,7 +22,7 @@ export function createApp(config: Config, store: Store): App {
   const provider = new TeamMeOAuthProvider(store, config);
   const mcpUrl = new URL('/mcp', config.publicBaseUrl);
   const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(mcpUrl);
-  const supportedScopes = config.chatGptReadOnlyRedirectUri ? [READ_ONLY_SCOPE, SCOPE] : [SCOPE];
+  const supportedScopes = config.chatGptReadOnlyRedirectUris.length > 0 ? [READ_ONLY_SCOPE, SCOPE] : [SCOPE];
 
   const app = express();
   app.disable('x-powered-by');
